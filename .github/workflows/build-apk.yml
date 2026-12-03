@@ -22,7 +22,6 @@ jobs:
           fi
           echo "Estrazione di $ZIP_FILE..."
           unzip -o "$ZIP_FILE" -x ".github/*"
-          ls -la
 
       - name: Clona motore nativo stable-diffusion.cpp
         run: |
@@ -40,13 +39,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential glslc libvulkan-dev spirv-headers ninja-build
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Installa NDK r27c, CMake e Platform 35
+      - name: Installa NDK r27c, CMake e Platform 35 (SDK preinstallato)
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager non trovato in $SDK_ROOT"
+            exit 1
+          fi
+          echo "Uso sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - name: Setup Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
