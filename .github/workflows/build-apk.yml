@@ -1,5 +1,4 @@
-name: Build LocalDiffuser APK
-
+name: Build LocalDiffuser APK (ARM64)
 on:
   push:
     branches: [ main, master ]
