@@ -1,4 +1,5 @@
 name: Build LocalDiffuser APK (ARM64)
+
 on:
   push:
     branches: [ main, master ]
@@ -31,12 +32,16 @@ jobs:
           TARGET_COMMIT=""
           for c in $(git log --format=%H -- stable-diffusion.h include/stable-diffusion.h); do
             HDR=$(git show "$c:include/stable-diffusion.h" 2>/dev/null || git show "$c:stable-diffusion.h" 2>/dev/null || true)
-            if echo "$HDR" | grep -q "sd_img_gen_params_init" && \
+            if echo "$HDR" | grep -Eq "sd_image_t[[:space:]]*\*[[:space:]]*generate_image[[:space:]]*\(" && \
+               echo "$HDR" | grep -q "sd_img_gen_params_init" && \
                echo "$HDR" | grep -q "sd_ctx_params_init" && \
-               echo "$HDR" | grep -q "sd_image_t" && \
+               echo "$HDR" | grep -q "sd_set_progress_callback" && \
                echo "$HDR" | grep -q "free_sd_ctx" && \
-               echo "$HDR" | grep -q "generate_image" && \
+               echo "$HDR" | grep -q "new_sd_ctx" && \
                echo "$HDR" | grep -q "diffusion_model_path" && \
+               echo "$HDR" | grep -q "t5xxl_path" && \
+               echo "$HDR" | grep -q "clip_l_path" && \
+               echo "$HDR" | grep -q "batch_count" && \
                echo "$HDR" | grep -q "n_threads"; then
               TARGET_COMMIT="$c"
               break
@@ -75,6 +80,17 @@ jobs:
           fi
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+          # Rende visibili gli header SPIR-V anche durante il cross-compile NDK per Vulkan
+          SYSROOT="$SDK_ROOT/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr"
+          if [ -d "/usr/include/spirv" ]; then
+            cp -r /usr/include/spirv "$SYSROOT/include/" || true
+          fi
+          SPIRV_CFG=$(find /usr -name "SPIRV-HeadersConfig.cmake" 2>/dev/null | head -n 1 || true)
+          if [ -n "$SPIRV_CFG" ]; then
+            mkdir -p "$SYSROOT/share/cmake"
+            cp -r "$(dirname "$SPIRV_CFG")" "$SYSROOT/share/cmake/" || true
+          fi
 
       - name: Setup Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
