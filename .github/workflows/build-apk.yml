@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -79,14 +79,43 @@ jobs:
           timeout 60 bash -c "yes | \"$SDKMANAGER\" --licenses > /dev/null 2>&1" || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
-      - name: Setup Gradle 8.11.1
+      - name: Setup Gradle 8.11.1 (senza cache corrotta)
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
+          cache-disabled: true
 
-      - name: Compila APK ARM64 (veloce senza strip bloccante)
+      - name: Compila APK ARM64 (in-process anti-deadlock)
         run: |
-          gradle assembleDebug --no-daemon --console=plain --stacktrace
+          cat << 'EOF' > init-log.gradle
+          gradle.taskGraph.beforeTask { task ->
+              println ">>> [START] ${task.path}"
+          }
+          gradle.taskGraph.afterTask { task, state ->
+              def status = state.failure ? "FAILED" : (state.skipped ? state.skipMessage : "OK")
+              println "<<< [DONE]  ${task.path} [${status}]"
+          }
+          EOF
+
+          set +e
+          timeout --signal=TERM 10m gradle assembleDebug \
+            --init-script init-log.gradle \
+            --console=plain \
+            --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -Pkotlin.incremental=false \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            --stacktrace
+          EXIT_CODE=$?
+          if [ $EXIT_CODE -eq 124 ]; then
+            echo "::error::Timeout 10m raggiunto! Dump thread Java:"
+            for p in $(pgrep -f java || true); do
+              echo "=== jstack PID $p ==="
+              jstack "$p" | head -n 80 || true
+            done
+            exit 1
+          fi
+          exit $EXIT_CODE
 
       - name: Prepara APK finale
         run: |
