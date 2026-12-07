@@ -12,21 +12,43 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Estrai file ZIP del progetto
+      - name: Estrai lo ZIP più recente e applica fix anti-blocco strip
         run: |
-          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+          ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' | awk 'NF' | while IFS= read -r f; do if [ -f "$f" ]; then echo "$f"; break; fi; done || true)
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
           if [ -z "$ZIP_FILE" ]; then
             echo "::error::Nessun file .zip trovato nella root del repository!"
             exit 1
           fi
-          echo "Estrazione di $ZIP_FILE..."
+          echo "Estrazione dello ZIP più recente: $ZIP_FILE"
           unzip -o "$ZIP_FILE" -x ".github/*"
+          grep -E "versionCode|versionName" app/build.gradle.kts || true
+
+          python3 - << 'PY'
+          import re
+          cm = "app/src/main/cpp/CMakeLists.txt"
+          t = open(cm).read()
+          if "-g0" not in t:
+              t = t.replace("set(CMAKE_CXX_STANDARD_REQUIRED ON)", "set(CMAKE_CXX_STANDARD_REQUIRED ON)\nadd_compile_options(-g0)")
+              t += "\ntarget_link_options(localdiffuser_native PRIVATE -Wl,--strip-all)\n"
+              open(cm, "w").write(t)
+
+          bg = "app/build.gradle.kts"
+          g = open(bg).read()
+          if "keepDebugSymbols" not in g:
+              g = re.sub(r"packaging\s*\{", 'packaging {\n        jniLibs { keepDebugSymbols.add("**/*.so") }', g, count=1)
+              open(bg, "w").write(g)
+          PY
 
       - name: Scarica stable-diffusion.cpp (commit fisso veloce)
         run: |
@@ -62,7 +84,7 @@ jobs:
         with:
           gradle-version: 8.11.1
 
-      - name: Compila APK ARM64 (singolo passaggio pulito)
+      - name: Compila APK ARM64 (veloce senza strip bloccante)
         run: |
           gradle assembleDebug --no-daemon --console=plain --stacktrace
 
